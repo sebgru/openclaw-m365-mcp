@@ -1,4 +1,4 @@
-FROM python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+FROM python:3.15-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 
 # Apply available OS security fixes; the runtime needs no package installer.
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* \
@@ -9,9 +9,11 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY m365_mcp/ ./m365_mcp/
 RUN pip install --no-cache-dir . \
-    && rm -rf /usr/local/lib/python3.12/site-packages/pip \
-              /usr/local/lib/python3.12/site-packages/pip-*.dist-info \
-              /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.12 \
+    && site="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \
+    && rm -rf "$site/pip" "$site"/pip-*.dist-info \
+              "$site/setuptools" "$site"/setuptools-*.dist-info \
+              "$site/pkg_resources" "$site"/pkg_resources-*.dist-info \
+              /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.* \
     && install -d -o 10001 -g 10001 -m 700 /data
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
