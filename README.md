@@ -38,6 +38,11 @@ only by pushes of tags matching `v*.*.*`.
 
 ## Development
 
+This repository includes a VS Code devcontainer (`.devcontainer/`) with the same
+local development tools used by CI. It bind-mounts the host's `~/.gitconfig`,
+`~/.ssh`, and `~/.config/gh` into the container, so `git` and `gh` reuse the
+host login without a separate authentication step.
+
 From the repository root with Python 3.12:
 
 ```sh
