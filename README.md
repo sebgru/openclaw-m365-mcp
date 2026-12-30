@@ -1,5 +1,10 @@
 # OpenClaw Microsoft 365 Mail MCP
 
+[![CI](https://github.com/sebgru/openclaw-m365-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/sebgru/openclaw-m365-mcp/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/github/sebgru/openclaw-m365-mcp/branch/main/graph/badge.svg)](https://codecov.io/github/sebgru/openclaw-m365-mcp)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](pyproject.toml)
+
 A planned Python 3.12 service for working with Microsoft 365 email from
 OpenClaw. It will run in its own container alongside OpenClaw and use the
 official MCP Python SDK with Streamable HTTP.
