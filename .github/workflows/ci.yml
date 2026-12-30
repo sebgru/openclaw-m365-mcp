@@ -33,12 +33,19 @@ jobs:
       - name: Run unit tests with coverage
         run: pytest -v --cov --cov-report=term-missing --cov-report=xml
 
+      # Codecov does not process GitHub SHA-256 commit IDs yet
+      # (codecov/feedback#1004). A short prefix lets the report process.
+      - name: Shorten commit SHA for Codecov
+        id: codecov_sha
+        run: echo "sha=${GITHUB_SHA:0:12}" >> "$GITHUB_OUTPUT"
+
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
         with:
           files: coverage.xml
           flags: runtime
           fail_ci_if_error: false
+          override_commit: ${{ steps.codecov_sha.outputs.sha }}
           token: ${{ secrets.CODECOV_TOKEN }}
 
   security-scan:
