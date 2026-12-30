@@ -53,3 +53,8 @@ ruff format --check .
 ruff check .
 pytest -v --cov=m365_mcp --cov-report=term-missing
 ```
+
+The service accepts at most four concurrent `/mcp` requests, with a 10-second deadline
+and a 1 MB limit for each request body; excess requests receive a 503. `/healthz` remains available.
+The Docker base image is pinned to a multi-architecture index digest; review and update the digest
+through Dependabot's weekly Docker updates when the upstream image changes.

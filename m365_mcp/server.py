@@ -16,6 +16,9 @@ from .auth import AuthConfig, AuthError, LoginRequired, TokenProvider, TokenRefu
 from .graph import DraftOutcomeUnknown, GraphClient, GraphError
 
 LOG = logging.getLogger("m365_mcp.tools")
+MAX_IN_FLIGHT = 4
+MAX_REQUEST_BYTES = 1_000_000
+BODY_TIMEOUT_SECONDS = 10
 
 
 def _silence_libraries():
@@ -122,8 +125,10 @@ def create_app(graph: GraphClient, key: bytes, hosts: list[str], origins: list[s
         return await invoke("create_reply_draft", message_id=message_id, comment=comment)
 
     inner = mcp.streamable_http_app()
+    in_flight = 0
 
     async def app(scope, receive, send):
+        nonlocal in_flight
         if scope["type"] != "http":
             return await inner(scope, receive, send)
         path = scope["path"]
@@ -151,7 +156,47 @@ def create_app(graph: GraphClient, key: bytes, hosts: list[str], origins: list[s
         )
         if len(supplied_hosts) != 1 or rejection:
             return await PlainTextResponse("Forbidden", status_code=403)(scope, receive, send)
-        return await inner(scope, receive, send)
+        # Admission is atomic between awaits on the event loop; excess requests never wait.
+        if in_flight >= MAX_IN_FLIGHT:
+            return await PlainTextResponse("Service unavailable", status_code=503)(
+                scope, receive, send
+            )
+        in_flight += 1
+        try:
+            chunks = []
+            size = 0
+            try:
+                async with asyncio.timeout(BODY_TIMEOUT_SECONDS):
+                    while True:
+                        message = await receive()
+                        if message["type"] == "http.disconnect":
+                            return
+                        chunk = message.get("body", b"")
+                        size += len(chunk)
+                        if size > MAX_REQUEST_BYTES:
+                            return await PlainTextResponse("Request too large", status_code=413)(
+                                scope, receive, send
+                            )
+                        chunks.append(chunk)
+                        if not message.get("more_body", False):
+                            break
+            except TimeoutError:
+                return await PlainTextResponse("Request timeout", status_code=408)(
+                    scope, receive, send
+                )
+            body = b"".join(chunks)
+            delivered = False
+
+            async def replay():
+                nonlocal delivered
+                if not delivered:
+                    delivered = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                return await receive()
+
+            return await inner(scope, replay, send)
+        finally:
+            in_flight -= 1
 
     return app
 

@@ -1,4 +1,4 @@
-FROM python:3.12-slim-trixie
+FROM python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
 # Apply available OS security fixes; the runtime needs no package installer.
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* \

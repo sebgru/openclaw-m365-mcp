@@ -41,14 +41,33 @@ class FakeApp:
     def get_accounts(self):
         return self.accounts
 
+    def populate(self):
+        self.cache.deserialize(
+            json.dumps(
+                {
+                    "AccessToken": {
+                        "test": {
+                            "secret": SECRET,
+                            "target": "Mail.ReadWrite",
+                            "credential_type": "AccessToken",
+                            "expires_on": "4102444800",
+                        }
+                    }
+                }
+            )
+        )
+
     def acquire_token_silent_with_error(self, scopes, account):
         assert scopes == [auth.SCOPE]
+        if self.result.get("token_source") != "cache":
+            self.populate()
         return self.result
 
     def initiate_device_flow(self, scopes):
         return self.flow
 
     def acquire_token_by_device_flow(self, flow):
+        self.populate()
         return self.result
 
     def initiate_auth_code_flow(self, scopes, redirect_uri):
@@ -63,15 +82,35 @@ class FakeApp:
 @pytest.fixture
 def fake(monkeypatch):
     app = FakeApp()
-    monkeypatch.setattr(auth, "make_app", lambda *a: app)
-    monkeypatch.setattr(login, "make_app", lambda *a: app)
+
+    def make_app(config, cache):
+        app.cache = cache
+        return app
+
+    monkeypatch.setattr(auth, "make_app", make_app)
+    monkeypatch.setattr(login, "make_app", make_app)
     return app
 
 
 def seed(config):
     store = auth.CacheStore(config.cache_path)
     with store.locked():
-        store.save(msal.SerializableTokenCache(), ["mail.readwrite"])
+        cache = msal.SerializableTokenCache()
+        cache.deserialize(
+            json.dumps(
+                {
+                    "AccessToken": {
+                        "test": {
+                            "secret": SECRET,
+                            "target": "Mail.ReadWrite",
+                            "credential_type": "AccessToken",
+                            "expires_on": "4102444800",
+                        }
+                    }
+                }
+            )
+        )
+        store.save(cache, ["mail.readwrite"])
 
 
 @pytest.mark.parametrize("field", ["tenant_id", "client_id", "account_id"])
@@ -260,3 +299,72 @@ def test_empty_or_wrong_account_and_token(config, fake):
     fake.result = {"access_token": "", "token_source": "cache"}
     with pytest.raises(auth.TokenRefused):
         auth.TokenProvider(config).get_token()
+
+
+def test_real_cache_rejects_unexpected_effective_scopes(config, fake):
+    seed(config)
+    store = auth.CacheStore(config.cache_path)
+    with store.locked():
+        cache, scopes = store.load()
+        entries = json.loads(cache.serialize())
+        entries["AccessToken"]["test"]["target"] = "Mail.ReadWrite Mail.Send"
+        cache.deserialize(json.dumps(entries))
+        store.save(cache, scopes)
+    fake.result = {"access_token": SECRET, "token_source": "cache"}
+    with pytest.raises(auth.TokenRefused):
+        auth.TokenProvider(config).get_token()
+    fake.result = response(scope="Mail.ReadWrite Mail.Send")
+    with pytest.raises(auth.TokenRefused):
+        auth.TokenProvider(config).get_token()
+
+
+def test_refresh_and_login_serialize_cache(config, monkeypatch, capsys):
+    import concurrent.futures
+    import threading
+
+    seed(config)
+    entered = threading.Event()
+    release = threading.Event()
+    login_started = threading.Event()
+
+    class Identity(FakeApp):
+        def __init__(self, cache):
+            super().__init__()
+            self.cache = cache
+
+        def acquire_token_silent_with_error(self, scopes, account):
+            entered.set()
+            assert release.wait(5)
+            self.populate()
+            return response()
+
+        def acquire_token_by_device_flow(self, flow):
+            self.populate()
+            data = json.loads(self.cache.serialize())
+            data["AccessToken"]["test"]["login_marker"] = "login-complete"
+            self.cache.deserialize(json.dumps(data))
+            return response()
+
+    monkeypatch.setattr(auth, "make_app", lambda config, cache: Identity(cache))
+    monkeypatch.setattr(login, "make_app", lambda config, cache: Identity(cache))
+    for stream in ("stdin", "stdout", "stderr"):
+        monkeypatch.setattr(f"sys.{stream}.isatty", lambda: True)
+
+    def do_login():
+        login_started.set()
+        login.login(config)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        refresh = pool.submit(auth.TokenProvider(config).get_token)
+        assert entered.wait(5)
+        logged_in = pool.submit(do_login)
+        assert login_started.wait(5)
+        release.set()
+        assert refresh.result(timeout=5) == SECRET
+        logged_in.result(timeout=5)
+    capsys.readouterr()
+    with auth.CacheStore(config.cache_path).locked():
+        cache, _ = auth.CacheStore(config.cache_path).load()
+        assert (
+            json.loads(cache.serialize())["AccessToken"]["test"]["login_marker"] == "login-complete"
+        )
