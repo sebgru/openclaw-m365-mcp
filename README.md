@@ -38,8 +38,9 @@ Origin are allowed. Keep the service on a private network, not publicly exposed.
 The unauthenticated `GET /healthz` returns only `OK` plus a newline.
 
 The image runs as uid 10001, supports a read-only root filesystem and requires
-no Linux capabilities. CI builds the image. When a draft outcome is unknown,
-check Drafts before trying again; the service does not retry draft POSTs.
+no Linux capabilities. CI builds and scans the image; version tags publish it.
+When a draft outcome is unknown, check Drafts before trying again; the service
+does not retry draft POSTs.
 
 ## Development
 
@@ -73,6 +74,6 @@ publishes `ghcr.io/sebgru/openclaw-m365-mcp` with version, `MAJOR.MINOR`,
 `MAJOR`, and `latest` tags, and creates the GitHub Release:
 
 ```sh
-git tag -a v0.2.0 -m "Release v0.2.0"
-git push origin v0.2.0
+git tag -a v0.2.1 -m "Release v0.2.1"
+git push origin v0.2.1
 ```
