@@ -81,7 +81,6 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
-            type=raw,value=latest
           labels: |
             org.opencontainers.image.title=openclaw-m365-mcp
             org.opencontainers.image.description=Draft-only Microsoft 365 mail MCP service
