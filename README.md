@@ -63,3 +63,16 @@ The service accepts at most four concurrent `/mcp` requests, with a 10-second de
 and a 1 MB limit for each request body; excess requests receive a 503. `/healthz` remains available.
 The Docker base image is pinned to a multi-architecture index digest; review and update the digest
 through Dependabot's weekly Docker updates when the upstream image changes.
+
+## Releasing
+
+Releases are cut from `main` with a `vMAJOR.MINOR.PATCH` tag matching the
+version in `pyproject.toml`. The tag runs the release pipeline, which checks
+formatting and linting, runs the tests, smoke-tests the hardened container,
+publishes `ghcr.io/sebgru/openclaw-m365-mcp` with version, `MAJOR.MINOR`,
+`MAJOR`, and `latest` tags, and creates the GitHub Release:
+
+```sh
+git tag -a v0.2.0 -m "Release v0.2.0"
+git push origin v0.2.0
+```
