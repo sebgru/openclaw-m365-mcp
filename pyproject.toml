@@ -33,7 +33,8 @@ testpaths = ["tests"]
 pythonpath = ["."]
 
 [tool.coverage.run]
-source = ["m365_mcp"]
+source = ["."]
+omit = ["tests/*"]
 branch = true
 
 [tool.coverage.report]

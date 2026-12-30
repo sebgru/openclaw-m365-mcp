@@ -1,5 +1,13 @@
 codecov:
+  branch: main
   require_ci_to_pass: true
+
+# Only production code in m365_mcp/ is measured.
+flags:
+  runtime:
+    paths:
+      - 'm365_mcp/'
+    carryforward: true
 
 # non-code files that should never count towards coverage
 ignore:

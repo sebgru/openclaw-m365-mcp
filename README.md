@@ -56,7 +56,7 @@ python3.12 -m venv .venv
 python -m pip install -e '.[dev]'
 ruff format --check .
 ruff check .
-pytest -v --cov=m365_mcp --cov-report=term-missing
+pytest -v --cov --cov-report=term-missing
 ```
 
 Tests enforce an 80% coverage floor. To start the scaffold locally:
