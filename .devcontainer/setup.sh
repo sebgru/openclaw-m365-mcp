@@ -7,6 +7,13 @@ set -euo pipefail
 echo "→ Installing system packages (vim, jq, ripgrep)…"
 sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends vim jq ripgrep
 
+# ── Security scanner ──────────────────────────────────────────────────────────
+echo "→ Installing Trivy…"
+if ! command -v trivy >/dev/null 2>&1; then
+    curl -fsSL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
+        | sudo sh -s -- -b /usr/local/bin v0.77.0
+fi
+
 # ── Python dev tools ──────────────────────────────────────────────────────────
 # Install the same tools used by CI so local and CI environments match.
 echo "→ Installing project with dev dependencies…"
