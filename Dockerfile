@@ -9,9 +9,11 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY m365_mcp/ ./m365_mcp/
 RUN pip install --no-cache-dir . \
-    && rm -rf /usr/local/lib/python3.12/site-packages/pip \
-              /usr/local/lib/python3.12/site-packages/pip-*.dist-info \
-              /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.12 \
+    && site="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \
+    && rm -rf "$site/pip" "$site"/pip-*.dist-info \
+              "$site/setuptools" "$site"/setuptools-*.dist-info \
+              "$site/pkg_resources" "$site"/pkg_resources-*.dist-info \
+              /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.* \
     && install -d -o 10001 -g 10001 -m 700 /data
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
