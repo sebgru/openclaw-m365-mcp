@@ -8,7 +8,7 @@ import warnings
 import msal
 
 from .auth import (
-    SCOPE,
+    SCOPES,
     AuthConfig,
     AuthError,
     CacheStore,
@@ -29,7 +29,7 @@ def login(config: AuthConfig, browser: bool = False) -> None:
             cache = msal.SerializableTokenCache()
             app = make_app(config, cache)
             if browser:
-                flow = app.initiate_auth_code_flow([SCOPE], redirect_uri="http://localhost")
+                flow = app.initiate_auth_code_flow(SCOPES, redirect_uri="http://localhost")
                 url = flow.get("auth_uri")
                 if not isinstance(url, str):
                     raise AuthError("Login failed")
@@ -54,7 +54,7 @@ def login(config: AuthConfig, browser: bool = False) -> None:
                     flow, {k: v[0] for k, v in params.items()}
                 )
             else:
-                flow = app.initiate_device_flow(scopes=[SCOPE])
+                flow = app.initiate_device_flow(scopes=SCOPES)
                 uri, code = flow.get("verification_uri"), flow.get("user_code")
                 if not isinstance(uri, str) or not isinstance(code, str):
                     raise AuthError("Login failed")
