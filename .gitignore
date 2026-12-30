@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv*/
+.local-tools/
+
+# Testing & coverage
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.ruff_cache/
+
+# Credentials and token caches
+*.env
+*.env.*
+!.env.example
+creds/
+secrets/
+token-cache/
+token_cache/
+token-cache*.json
+token_cache*.json
+*.msalcache
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
+*.swo
