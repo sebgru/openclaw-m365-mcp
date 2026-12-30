@@ -382,8 +382,7 @@ def test_expanded_scope_allowlist_is_exact():
     }
     with pytest.raises(auth.TokenRefused):
         auth._scopes(auth.SCOPES + ["Mail.Send"])
-    with pytest.raises(auth.TokenRefused):
-        auth._scopes(auth.SCOPES + ["User.Read"])
+    assert "user.read" in auth._scopes(auth.SCOPES + ["User.Read"])
 
 
 def test_old_mail_only_cache_requires_sign_in_again(config, fake):

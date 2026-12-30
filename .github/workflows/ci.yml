@@ -85,7 +85,7 @@ jobs:
             -H 'Accept: application/json, text/event-stream' \
             -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' > "$RUNNER_TEMP/tools.json"
           test "$(jq -r '[.result.tools[].name] | sort | join(",")' "$RUNNER_TEMP/tools.json")" \
-            = "create_draft,create_reply_draft,read_message,search_messages"
+            = "add_task,calendar_events,complete_task,create_draft,create_event,create_reply_draft,list_contacts,list_task_lists,list_tasks,read_message,search_messages"
           docker exec smoke python -c 'import m365_mcp.login'
           docker logs smoke
           docker rm -f smoke

@@ -1,4 +1,4 @@
-"""Restricted Microsoft Graph mail client. This module never sends mail."""
+"""Restricted Microsoft Graph client. It never sends mail; events can invite one pinned address."""
 
 from __future__ import annotations
 
@@ -79,6 +79,8 @@ _SELECT = "id,subject,from,toRecipients,ccRecipients,receivedDateTime,isRead,bod
 _MAX_RESPONSE = 2_000_000
 _MAX_BODY = 100_000
 _MAX_RECIPIENTS = 50
+_CONTACT_PAGE = 100
+_CONTACT_PAGES = 10
 
 
 def _id_segment(message_id: str) -> str:
@@ -131,7 +133,7 @@ def _retry_delay(value: str) -> float:
 
 
 class GraphClient:
-    """Four Graph mail operations; transport is injectable for offline testing."""
+    """Allowlisted Graph operations; transport is injectable for offline testing."""
 
     def __init__(
         self,
@@ -409,6 +411,7 @@ class GraphClient:
                     "startDateTime": _calendar_boundary(start, timezone),
                     "endDateTime": _calendar_boundary(end, timezone),
                     "$top": _top(top),
+                    "$orderby": "start/dateTime",
                     "$select": (
                         "id,subject,start,end,isAllDay,location,bodyPreview,organizer,attendees"
                     ),
@@ -484,27 +487,41 @@ class GraphClient:
             if not self._shared_contacts_mailbox:
                 raise GraphError("Shared contacts not configured.")
             route = "/v1.0/users/" + quote(self._shared_contacts_mailbox, safe="") + "/contacts"
-        params = {"$top": _top(top)}
-        if query is not None:
-            if (
-                not isinstance(query, str)
-                or not re.fullmatch(r"[\w @.\-]{1,256}", query)
-                or not query.strip()
-            ):
-                raise GraphError("Invalid contacts query.")
-        params["$select"] = "id,displayName,emailAddresses,homePhones,mobilePhone,businessPhones"
-        page = _page(self._request("GET", route, params=params), "contacts")
-        if query is not None:
-            # Graph's personal contacts endpoint does not document general name search.
-            # Search only this bounded page; never follow nextLink.
-            needle = query.casefold()
-            page["contacts"] = [
-                item
-                for item in page["contacts"]
-                if isinstance(item, dict)
-                and needle in json.dumps(item, ensure_ascii=False).casefold()
-            ]
-        return page
+        limit = int(_top(top))
+        params = {
+            "$select": "id,displayName,emailAddresses,homePhones,mobilePhone,businessPhones",
+            "$orderby": "displayName",
+        }
+        if query is None:
+            return _page(
+                self._request("GET", route, params=params | {"$top": str(limit)}), "contacts"
+            )
+        if (
+            not isinstance(query, str)
+            or not re.fullmatch(r"[\w @.\-]{1,256}", query)
+            or not query.strip()
+        ):
+            raise GraphError("Invalid contacts query.")
+        # Graph does not document general contact search, so filter locally over a
+        # bounded number of pages. Offsets are ours; nextLink is never followed.
+        needle = query.strip().casefold()
+        matches = []
+        more = False
+        for number in range(_CONTACT_PAGES):
+            page = _page(
+                self._request(
+                    "GET",
+                    route,
+                    params=params
+                    | {"$top": str(_CONTACT_PAGE), "$skip": str(number * _CONTACT_PAGE)},
+                ),
+                "contacts",
+            )
+            matches += [item for item in page["contacts"] if _contact_matches(item, needle)]
+            more = page["has_more"]
+            if not more or len(matches) > limit:
+                break
+        return {"contacts": matches[:limit], "has_more": more or len(matches) > limit}
 
     def list_task_lists(self, top=25):
         return _page(
@@ -567,6 +584,19 @@ def _page(data, key):
     if not isinstance(data.get("value"), list):
         raise GraphError("Invalid Graph response.")
     return {key: data["value"], "has_more": bool(data.get("@odata.nextLink"))}
+
+
+def _contact_matches(item, needle):
+    """Match contact values only, never field names or the opaque ID."""
+    if not isinstance(item, dict):
+        return False
+    values = [item.get("displayName"), item.get("mobilePhone")]
+    for field in ("homePhones", "businessPhones"):
+        values += item.get(field) or []
+    for email in item.get("emailAddresses") or []:
+        if isinstance(email, dict):
+            values += [email.get("name"), email.get("address")]
+    return any(isinstance(value, str) and needle in value.casefold() for value in values)
 
 
 def _calendar_boundary(value, timezone):

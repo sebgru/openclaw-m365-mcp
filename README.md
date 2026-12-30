@@ -43,7 +43,7 @@ The unauthenticated `GET /healthz` returns only `OK` plus a newline.
 Configure exactly these Microsoft Graph delegated permissions and grant consent:
 `Mail.ReadWrite`, `Calendars.ReadWrite`, `Calendars.Read.Shared`, `Contacts.Read`,
 `Contacts.Read.Shared`, and `Tasks.ReadWrite`. Do not grant `Mail.Send` for this
-service. A cache created with older mail-only scopes requires signing in again.
+service. Entra's default `User.Read` is tolerated but not needed. A cache created with older mail-only scopes requires signing in again.
 Shared access also requires the mailbox or calendar owner to grant access.
 See Microsoft's [permissions reference](https://learn.microsoft.com/en-us/graph/permissions-reference),
 [calendar creation](https://learn.microsoft.com/en-us/graph/api/calendar-post-events?view=graph-rest-1.0),
@@ -56,9 +56,9 @@ to inviting this address, not specify another. **Invitations are emailed
 immediately** when an event is created with the invite option. Leave it empty to
 disable invitations. `M365_SHARED_CONTACTS_MAILBOX` optionally pins one shared
 mailbox for reading its default contacts; callers cannot select a different mailbox.
-Other contact folders are not exposed. Contact searches filter only the first
-bounded page of the selected default folder; `has_more` signals that results
-may be incomplete. The service never follows Graph next links.
+Other contact folders are not exposed. Contact searches cover at most
+the first 1,000 contacts of the selected default folder; `has_more` signals that
+results may be incomplete. The service never follows Graph next links.
 
 The calendar defaults to Europe/Berlin. Calendar read times without an offset
 are interpreted in that timezone; event creation requires offset-free local times.

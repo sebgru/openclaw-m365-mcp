@@ -26,9 +26,9 @@ SCOPES = [
         "Tasks.ReadWrite",
     )
 ]
-SCOPE = SCOPES[0]  # Compatibility with the existing interactive login module.
 _REQUIRED = {scope[len(_PREFIX) :].lower() for scope in SCOPES}
-_ALLOWED = _REQUIRED | {"openid", "profile", "email", "offline_access"}
+# Entra adds User.Read to new app registrations; tolerate it, never request it.
+_ALLOWED = _REQUIRED | {"user.read", "openid", "profile", "email", "offline_access"}
 
 # MSAL debug and warning messages can contain response data or identifiers.
 logging.getLogger("msal").disabled = True
@@ -163,21 +163,7 @@ class CacheStore:
             data = json.loads(self.path.read_text())
             if not isinstance(data, dict) or data.get("version") != 1:
                 raise ValueError
-            raw_scopes = data.get("scopes")
-            # Older versions recorded MSAL's User.Read along with mail-only consent.
-            # Accept that legacy metadata only so the user can sign in again.
-            if isinstance(raw_scopes, list) and all(isinstance(s, str) for s in raw_scopes):
-                normalized = {s.lower().removeprefix(_PREFIX) for s in raw_scopes}
-                if "mail.readwrite" in normalized and normalized <= {
-                    "mail.readwrite",
-                    "user.read",
-                    "openid",
-                    "profile",
-                    "email",
-                    "offline_access",
-                }:
-                    raw_scopes = sorted(normalized - {"user.read"})
-            scopes = _scopes(raw_scopes)
+            scopes = _scopes(data.get("scopes"))
             if not isinstance(data.get("cache"), str):
                 raise ValueError
             cache.deserialize(data["cache"])

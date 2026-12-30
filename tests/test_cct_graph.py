@@ -136,6 +136,7 @@ def test_calendar_fixed_select_and_local_boundaries():
     )
     c.calendar_events("2026-01-01T10:00:00", "2026-01-01T11:00:00")
     assert requests[0].url.params["startDateTime"].endswith("+01:00")
+    assert requests[0].url.params["$orderby"] == "start/dateTime"
     assert (
         requests[0].url.params["$select"]
         == "id,subject,start,end,isAllDay,location,bodyPreview,organizer,attendees"
@@ -153,7 +154,32 @@ def test_event_offset_is_rejected():
         )
 
 
-def test_contact_search_filters_first_page_without_following_next_link():
+def test_contact_search_covers_later_pages_without_following_next_link():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if request.url.params["$skip"] == "0":
+            return httpx.Response(
+                200,
+                json={
+                    "value": [{"displayName": "Other", "mobilePhone": "123"}],
+                    "@odata.nextLink": "https://example.com/next",
+                },
+            )
+        return httpx.Response(200, json={"value": [{"displayName": "Example"}]})
+
+    c = GraphClient(Token(), transport=httpx.MockTransport(handler))
+    assert c.list_contacts(query="example") == {
+        "contacts": [{"displayName": "Example"}],
+        "has_more": False,
+    }
+    assert [r.url.params["$skip"] for r in seen] == ["0", "100"]
+    assert all(r.url.host == "graph.microsoft.com" for r in seen)
+    assert c.list_contacts(query="phone")["contacts"] == []  # Field names never match.
+
+
+def test_contact_search_is_bounded():
     seen = []
 
     def handler(request):
@@ -161,15 +187,19 @@ def test_contact_search_filters_first_page_without_following_next_link():
         return httpx.Response(
             200,
             json={
-                "value": [{"displayName": "Example"}, {"displayName": "Other"}],
+                "value": [
+                    {"displayName": "Other", "emailAddresses": [{"address": "a@example.com"}]}
+                ],
                 "@odata.nextLink": "https://example.com/next",
             },
         )
 
     c = GraphClient(Token(), transport=httpx.MockTransport(handler))
-    result = c.list_contacts(query="example")
-    assert result == {"contacts": [{"displayName": "Example"}], "has_more": True}
-    assert len(seen) == 1 and "$search" not in seen[0].url.params
+    assert c.list_contacts(query="absent") == {"contacts": [], "has_more": True}
+    assert len(seen) == 10
+    seen.clear()
+    found = c.list_contacts(query="a@example.com", top=1)
+    assert len(found["contacts"]) == 1 and found["has_more"] and len(seen) == 2
 
 
 def test_all_day_and_dst_boundaries_fail_closed():
