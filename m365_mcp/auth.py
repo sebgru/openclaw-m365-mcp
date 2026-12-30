@@ -217,6 +217,14 @@ class TokenProvider:
                     raise LoginRequired("Login required")
                 if result.get("token_source") == "cache":
                     _scopes(scopes)
+                    entries = [
+                        entry
+                        for entry in cache.search(cache.CredentialType.ACCESS_TOKEN)
+                        if entry.get("secret") == result["access_token"]
+                    ]
+                    if len(entries) != 1:
+                        raise TokenRefused("Token refused")
+                    _scopes(entries[0].get("target"))
                 else:
                     scopes = validate_response(result, self._config)
                     self._store.save(cache, scopes)
