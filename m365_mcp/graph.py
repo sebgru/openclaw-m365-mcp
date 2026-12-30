@@ -16,6 +16,8 @@ from urllib.parse import quote
 
 import httpx
 
+from .auth import LoginRequired, TokenRefused
+
 # httpx logs URLs at INFO and httpcore can log request headers at DEBUG.
 # Suppress only these libraries' records in the current Graph request context;
 # other threads and unrelated HTTP traffic retain their normal logging.
@@ -147,6 +149,8 @@ class GraphClient:
             raise GraphError("Operation not permitted.")
         try:
             token = self._token_provider.get_token()
+        except (LoginRequired, TokenRefused):
+            raise
         except Exception:
             raise GraphError("Authentication unavailable.") from None
         headers = {
@@ -165,7 +169,7 @@ class GraphClient:
                         method, _BASE + route, headers=headers, params=params, json=payload
                     ) as response:
                         status = response.status_code
-                        if status in ({429, 503} if method == "GET" else {429}) and attempt < 2:
+                        if method == "GET" and status in {429, 503} and attempt < 2:
                             delay = _retry_delay(response.headers.get("Retry-After", "0"))
                             time.sleep(delay)
                             continue

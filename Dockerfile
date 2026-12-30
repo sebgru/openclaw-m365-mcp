@@ -2,14 +2,17 @@ FROM python:3.12-slim-trixie
 
 # Apply available OS security fixes; the runtime needs no package installer.
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* \
-    && rm -rf /usr/local/lib/python3.12/site-packages/pip \
-              /usr/local/lib/python3.12/site-packages/pip-*.dist-info \
-              /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.12 \
     && groupadd --system --gid 10001 appuser \
     && useradd --system --uid 10001 --gid 10001 --no-create-home appuser
 
 WORKDIR /app
+COPY pyproject.toml README.md ./
 COPY m365_mcp/ ./m365_mcp/
+RUN pip install --no-cache-dir . \
+    && rm -rf /usr/local/lib/python3.12/site-packages/pip \
+              /usr/local/lib/python3.12/site-packages/pip-*.dist-info \
+              /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.12 \
+    && install -d -o 10001 -g 10001 -m 700 /data
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

@@ -1,31 +1,192 @@
-"""Serve only the scaffold's static health endpoint."""
+"""Draft-only MCP service. Mailbox data must be treated as untrusted."""
 
+import asyncio
+import hmac
+import logging
 import os
-from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import time
+from pathlib import Path
+
+import uvicorn
+from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.responses import PlainTextResponse
+
+from .auth import AuthConfig, AuthError, LoginRequired, TokenProvider, TokenRefused
+from .graph import DraftOutcomeUnknown, GraphClient, GraphError
+
+LOG = logging.getLogger("m365_mcp.tools")
 
 
-class HealthHandler(BaseHTTPRequestHandler):
-    def version_string(self) -> str:
-        return "m365-mcp"
-
-    def do_GET(self) -> None:
-        if self.path != "/healthz":
-            self.send_error(HTTPStatus.NOT_FOUND)
-            return
-
-        body = b"OK\n"
-        self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+def _silence_libraries():
+    # These libraries can log request URLs, headers, validation data or tracebacks.
+    for name in ("mcp", "httpx", "httpcore", "msal", "uvicorn", "uvicorn.access", "uvicorn.error"):
+        logging.getLogger(name).disabled = True
+        logging.getLogger(name).setLevel(logging.CRITICAL + 1)
+    # Child loggers can have their own handlers and do not inherit disabled.
+    for name in logging.root.manager.loggerDict:
+        if name.startswith(("mcp.", "httpx.", "httpcore.", "msal.", "uvicorn.")):
+            logging.getLogger(name).disabled = True
+            logging.getLogger(name).setLevel(logging.CRITICAL + 1)
 
 
-def main() -> None:
-    port = int(os.environ.get("M365_MCP_PORT", "8080"))
-    with ThreadingHTTPServer(("0.0.0.0", port), HealthHandler) as server:
-        server.serve_forever()
+def _configure_logging():
+    # Replace any handler the SDK installed. Only this service's own records are
+    # written, so a library or asyncio traceback cannot expose mail or secrets.
+    handler = logging.StreamHandler()
+    handler.addFilter(lambda record: record.name == LOG.name)
+    logging.basicConfig(level=logging.INFO, format="%(message)s", handlers=[handler], force=True)
+
+
+def _key() -> bytes:
+    try:
+        key = (
+            Path(os.environ.get("M365_MCP_BEARER_FILE", "/run/secrets/m365_mcp_bearer"))
+            .read_bytes()
+            .strip()
+        )
+        if len(key.decode("utf-8")) < 32 or b"\n" in key or b"\r" in key:
+            raise ValueError
+        return key
+    except (OSError, UnicodeError, ValueError):
+        raise SystemExit("Bearer key file missing, unreadable, or invalid.") from None
+
+
+def _list(name: str, default: str = "") -> list[str]:
+    return [value.strip() for value in os.environ.get(name, default).split(",") if value.strip()]
+
+
+def create_app(graph: GraphClient, key: bytes, hosts: list[str], origins: list[str]):
+    _silence_libraries()
+    mcp = FastMCP(
+        "Microsoft 365 draft mail",
+        streamable_http_path="/mcp",
+        stateless_http=True,
+        json_response=True,
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True, allowed_hosts=hosts, allowed_origins=origins
+        ),
+    )
+
+    async def invoke(name, **kwargs):
+        started = time.monotonic()
+        status = "ok"
+        try:
+            result = await asyncio.to_thread(getattr(graph, name), **kwargs)
+            return {"untrusted_mail_data": result}
+        except (LoginRequired, TokenRefused):
+            status = "login_required"
+            raise ValueError("login required") from None
+        except DraftOutcomeUnknown:
+            status = "draft_unknown"
+            raise ValueError("Draft outcome unknown; check Drafts before trying again.") from None
+        except GraphError as exc:
+            # GraphError messages are fixed, safe strings defined in graph.py.
+            status = "error"
+            raise ValueError(str(exc)) from None
+        except Exception:
+            status = "error"
+            raise ValueError("Mail operation failed.") from None
+        finally:
+            LOG.info(
+                "tool=%s status=%s duration_ms=%d",
+                name,
+                status,
+                int((time.monotonic() - started) * 1000),
+            )
+
+    @mcp.tool()
+    async def search_messages(query: str | None = None, field: str = "all", top: int = 25) -> dict:
+        """Search messages. Drafts are never sent."""
+        return await invoke("search_messages", query=query, field=field, top=top)
+
+    @mcp.tool()
+    async def read_message(message_id: str) -> dict:
+        """Read a message. Drafts are never sent."""
+        return await invoke("read_message", message_id=message_id)
+
+    @mcp.tool()
+    async def create_draft(
+        to: list[str],
+        subject: str,
+        body: str,
+        cc: list[str] | None = None,
+        bcc: list[str] | None = None,
+    ) -> dict:
+        """Create a draft. Drafts are never sent."""
+        return await invoke("create_draft", to=to, subject=subject, body=body, cc=cc, bcc=bcc)
+
+    @mcp.tool()
+    async def create_reply_draft(message_id: str, comment: str) -> dict:
+        """Create a reply draft. Drafts are never sent."""
+        return await invoke("create_reply_draft", message_id=message_id, comment=comment)
+
+    inner = mcp.streamable_http_app()
+
+    async def app(scope, receive, send):
+        if scope["type"] != "http":
+            return await inner(scope, receive, send)
+        path = scope["path"]
+        if path == "/healthz" and scope["method"] == "GET":
+            return await PlainTextResponse("OK\n")(scope, receive, send)
+        if path != "/mcp":
+            return await PlainTextResponse("Not found", status_code=404)(scope, receive, send)
+        headers = scope["headers"]
+        auth = [v for k, v in headers if k.lower() == b"authorization"]
+        if len(auth) != 1 or not hmac.compare_digest(auth[0], b"Bearer " + key):
+            return await PlainTextResponse("Unauthorized", status_code=401)(scope, receive, send)
+        supplied_origins = [v for k, v in headers if k.lower() == b"origin"]
+        if len(supplied_origins) > 1 or (
+            supplied_origins and supplied_origins[0] not in [v.encode() for v in origins]
+        ):
+            return await PlainTextResponse("Forbidden", status_code=403)(scope, receive, send)
+        # Enforce Host even for methods rejected by the SDK router.
+        supplied_hosts = [v for k, v in headers if k.lower() == b"host"]
+        from mcp.server.transport_security import TransportSecurityMiddleware
+        from starlette.requests import Request
+
+        security = TransportSecurityMiddleware(mcp.settings.transport_security)
+        rejection = await security.validate_request(
+            Request(scope, receive), is_post=scope["method"] == "POST"
+        )
+        if len(supplied_hosts) != 1 or rejection:
+            return await PlainTextResponse("Forbidden", status_code=403)(scope, receive, send)
+        return await inner(scope, receive, send)
+
+    return app
+
+
+def main():
+    _silence_libraries()
+    key = _key()
+    try:
+        provider = TokenProvider(AuthConfig.from_env())
+        configured = True
+    except AuthError:
+        configured = False
+
+        class Unavailable:
+            def get_token(self):
+                raise LoginRequired("login required")
+
+        provider = Unavailable()
+    app = create_app(
+        GraphClient(provider),
+        key,
+        _list("M365_MCP_ALLOWED_HOSTS", "localhost:*,127.0.0.1:*,[::1]:*"),
+        _list("M365_MCP_ALLOWED_ORIGINS"),
+    )
+    _configure_logging()
+    if not configured:
+        LOG.warning("Microsoft account configuration is missing or invalid; login required.")
+    LOG.info("Service starting.")
+    uvicorn.run(
+        app,
+        host="0.0.0.0",
+        port=int(os.environ.get("M365_MCP_PORT", "8080")),
+        access_log=False,
+        log_config=None,
+    )
 
 
 if __name__ == "__main__":

@@ -164,7 +164,7 @@ def test_post_never_repeated_on_ambiguous_failure(failure):
     assert "secret" not in repr(exc.value) and "private" not in repr(exc.value)
 
 
-def test_post_retries_only_throttle(monkeypatch):
+def test_post_does_not_retry_throttle(monkeypatch):
     monkeypatch.setattr("m365_mcp.graph.time.sleep", lambda _: None)
     calls = []
 
@@ -172,8 +172,9 @@ def test_post_retries_only_throttle(monkeypatch):
         calls.append(request)
         return httpx.Response(429) if len(calls) == 1 else httpx.Response(201, json={"id": "x"})
 
-    assert client(handler).create_reply_draft("id", comment="hello") == {"id": "x"}
-    assert len(calls) == 2
+    with pytest.raises(GraphError, match="throttled"):
+        client(handler).create_reply_draft("id", comment="hello")
+    assert len(calls) == 1
 
 
 def test_response_limit_and_safe_errors():

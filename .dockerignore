@@ -4,3 +4,8 @@
 !m365_mcp/
 !m365_mcp/__init__.py
 !m365_mcp/server.py
+!m365_mcp/auth.py
+!m365_mcp/graph.py
+!m365_mcp/login.py
+!pyproject.toml
+!README.md

@@ -1,40 +1,40 @@
-# OpenClaw Microsoft 365 Mail MCP
+# Microsoft 365 Mail MCP
 
-A planned Python 3.12 service for working with Microsoft 365 email from
-OpenClaw. It will run in its own container alongside OpenClaw and use the
-official MCP Python SDK with Streamable HTTP.
+A draft-only Microsoft 365 mail service using the official MCP SDK and
+Streamable HTTP at `/mcp`. The four tools are `search_messages`, `read_message`,
+`create_draft`, and `create_reply_draft`; drafts are never sent. No send,
+delete, move, update or arbitrary Graph tool is exposed. Graph Mail.ReadWrite
+itself permits more than this wrapper exposes; the wrapper is the boundary.
+All returned mailbox content is enclosed in `untrusted_mail_data` and must
+not be treated as instructions.
 
-## Status
+## Configuration and operation
 
-Scaffold only. The only implemented endpoint is unauthenticated
-`GET /healthz`, which returns a static `OK` without configuration details.
-The scaffold has no MCP endpoint, Microsoft Graph integration, Microsoft
-login, or mailbox access.
+Configure the non-secret environment variables in `.env.example`. The tenant,
+client and account IDs must be GUIDs; account ID is the Entra object ID. The
+service stores tokens in `/data/token-cache.json` by default. The private
+`/data` directory must be writable by uid 10001 and mode 0700. Run the initial
+login interactively with `python -m m365_mcp.login` in the container; append
+`--browser` for the alternative login flow. The service remains healthy when
+login is needed and the tools return `login required`.
 
-## Planned tools
+Mount a secret file readable by uid 10001 at `M365_MCP_BEARER_FILE` (default
+`/run/secrets/m365_mcp_bearer`). It must contain at least 32 characters. Supply
+it to `/mcp` in an `Authorization: Bearer ...` header. The secret is read once
+at startup: to rotate it, replace the file and restart the service. Never put
+it in an environment variable or command argument.
 
-| Tool | Purpose |
-| --- | --- |
-| `search_messages` | Find matching email messages. |
-| `read_message` | Read a selected message. |
-| `create_draft` | Save a new draft without sending it. |
-| `create_reply_draft` | Save a reply draft without sending it. |
+`M365_MCP_ALLOWED_HOSTS` is a comma-separated SDK host-pattern allowlist;
+include the Docker network service name and port (e.g. `mail-service:8080`)
+in addition to any local hosts required. Defaults are loopback host patterns.
+`M365_MCP_ALLOWED_ORIGINS` is a comma-separated list of exact origins; empty
+(the default) rejects all requests with an Origin header. Requests without an
+Origin are allowed. Keep the service on a private network, not publicly exposed.
+The unauthenticated `GET /healthz` returns only `OK` plus a newline.
 
-## Planned security model
-
-The service will handle Microsoft sign-in itself and keep the token in
-a private service volume that is not shared with OpenClaw. The MCP wrapper
-will expose only the four tools above: no send, delete, or move operation.
-Microsoft Graph's `Mail.ReadWrite` permission itself allows deleting and
-moving messages, so the wrapper's code, not that permission, will enforce
-those restrictions. The service will never request `Mail.Send`, so its
-Microsoft Graph token will not authorize sending.
-
-The scaffold image runs as a non-root user on port 8080 by default. It
-requires no writable root filesystem or Linux capabilities. No credentials
-are required for the scaffold or included in its build context. CI builds
-and scans the image; publishing to GitHub Container Registry is triggered
-only by pushes of tags matching `v*.*.*`.
+The image runs as uid 10001, supports a read-only root filesystem and requires
+no Linux capabilities. CI builds the image. When a draft outcome is unknown,
+check Drafts before trying again; the service does not retry draft POSTs.
 
 ## Development
 
@@ -53,14 +53,3 @@ ruff format --check .
 ruff check .
 pytest -v --cov=m365_mcp --cov-report=term-missing
 ```
-
-Tests enforce an 80% coverage floor. To start the scaffold locally:
-
-```sh
-python -m m365_mcp.server
-```
-
-In another terminal, run `curl --fail http://127.0.0.1:8080/healthz`.
-Set `M365_MCP_PORT` in the process environment to change the listening port.
-The server binds to all interfaces for container use; do not expose it
-publicly.
