@@ -1,0 +1,6 @@
+# Allow only the runtime source into the build context.
+**
+!Dockerfile
+!m365_mcp/
+!m365_mcp/__init__.py
+!m365_mcp/server.py
