@@ -1,0 +1,46 @@
+codecov:
+  branch: main
+  require_ci_to_pass: true
+
+# Only production code in m365_mcp/ is measured.
+flags:
+  runtime:
+    paths:
+      - 'm365_mcp/'
+    carryforward: true
+
+# non-code files that should never count towards coverage
+ignore:
+  - 'tests/**'
+  - 'README.md'
+  - 'codecov.yml'
+  - '.devcontainer/**'
+  - '.github/**'
+  - 'Dockerfile'
+  - '.dockerignore'
+  - '.env.example'
+  - 'pyproject.toml'
+
+coverage:
+  status:
+    # "project": how much total coverage changed vs. the base commit
+    project:
+      default:
+        target: auto          # fail if total coverage drops below the base
+        threshold: 0.5%       # tolerate small fluctuations
+        if_ci_failed: error
+    # "patch": coverage of the lines changed in this PR
+    patch:
+      default:
+        target: 90%           # new/changed app code should be well covered
+        if_ci_failed: error
+
+comment:
+  layout: "reach, diff, files, footer"
+  behavior: default            # update the existing PR comment instead of spamming new ones
+  require_changes: false       # always post, even if coverage did not change
+  require_base: false
+  require_head: true
+
+github_checks:
+  annotations: true            # inline annotations on uncovered lines in the PR diff

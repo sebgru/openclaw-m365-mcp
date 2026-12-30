@@ -1,5 +1,10 @@
 # Microsoft 365 Mail MCP
 
+[![CI](https://github.com/sebgru/openclaw-m365-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/sebgru/openclaw-m365-mcp/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/github/sebgru/openclaw-m365-mcp/branch/main/graph/badge.svg)](https://codecov.io/github/sebgru/openclaw-m365-mcp)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](pyproject.toml)
+
 A draft-only Microsoft 365 mail service using the official MCP SDK and
 Streamable HTTP at `/mcp`. The four tools are `search_messages`, `read_message`,
 `create_draft`, and `create_reply_draft`; drafts are never sent. No send,
@@ -51,7 +56,7 @@ python3.12 -m venv .venv
 python -m pip install -e '.[dev]'
 ruff format --check .
 ruff check .
-pytest -v --cov=m365_mcp --cov-report=term-missing
+pytest -v --cov --cov-report=term-missing
 ```
 
 The service accepts at most four concurrent `/mcp` requests, with a 10-second deadline
