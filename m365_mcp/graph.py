@@ -13,7 +13,7 @@ import time
 import uuid
 from email.utils import parsedate_to_datetime
 from typing import Protocol
-from urllib.parse import quote, unquote
+from urllib.parse import parse_qsl, quote, unquote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
@@ -77,6 +77,13 @@ _ROUTE = re.compile(r"/v1\.0/me/messages/([A-Za-z0-9_+-]|%3D|%2B){1,1536}(?:/cre
 _EMAIL = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\Z")
 _SELECT = "id,subject,from,toRecipients,ccRecipients,receivedDateTime,isRead,bodyPreview"
 _MAX_RESPONSE = 2_000_000
+_DELTA_RESPONSE = 32_000_000
+_TOKEN = re.compile(r"[A-Za-z0-9_.~+=/-]{1,4096}\Z")
+_DELTA_SELECT = (
+    "id,subject,from,toRecipients,ccRecipients,bccRecipients,receivedDateTime,"
+    "lastModifiedDateTime,conversationId,internetMessageId,internetMessageHeaders,"
+    "hasAttachments,body"
+)
 _MAX_BODY = 100_000
 _MAX_RECIPIENTS = 50
 _CONTACT_PAGE = 100
@@ -157,6 +164,7 @@ class GraphClient:
         params: dict | None = None,
         payload: dict | None = None,
         timezone: str | None = None,
+        page_size: int | None = None,
     ) -> dict:
         # Check the whole route before obtaining credentials or opening a connection.
         valid = (route == _MESSAGES and method in {"GET", "POST"}) or (
@@ -167,6 +175,13 @@ class GraphClient:
             )
         )
         segment = r"(?:[A-Za-z0-9_-]|%2B|%3D){1,1536}"
+        folder_route = r"/v1\.0/me/mailFolders/" + segment
+        delta_route = bool(re.fullmatch(folder_route + r"/messages/delta", route))
+        valid |= method == "GET" and (
+            route == "/v1.0/me/mailFolders"
+            or bool(re.fullmatch(folder_route + r"/(?:childFolders|messages)", route))
+            or delta_route
+        )
         address = r"(?:[A-Za-z0-9.!_-]|%[0-9A-F]{2}){1,762}"
         task_route = r"/v1\.0/me/todo/lists/" + segment + r"/tasks"
         shared_read = False
@@ -225,6 +240,15 @@ class GraphClient:
         if timezone is not None:
             _timezone(timezone)
             headers["Prefer"] += f', outlook.timezone="{timezone}"'
+        if page_size is not None:
+            if (
+                not delta_route
+                or method != "GET"
+                or type(page_size) is not int
+                or not 1 <= page_size <= 100
+            ):
+                raise GraphError("Invalid page size.")
+            headers["Prefer"] += f", odata.maxpagesize={page_size}"
         is_draft = method == "POST" and (route == _MESSAGES or route.endswith("/createReply"))
         try:
             with httpx.Client(
@@ -254,6 +278,8 @@ class GraphClient:
                             raise WriteOutcomeUnknown(
                                 "Write outcome unknown; inspect before trying again."
                             )
+                        if status == 410 and delta_route and method == "GET":
+                            raise GraphError("Sync state expired; start again without a cursor.")
                         if not 200 <= status < 300:
                             raise GraphError(
                                 {
@@ -268,7 +294,11 @@ class GraphClient:
                         chunks = bytearray()
                         for chunk in response.iter_bytes():
                             chunks.extend(chunk)
-                            if len(chunks) > _MAX_RESPONSE:
+                            if len(chunks) > (
+                                _DELTA_RESPONSE
+                                if delta_route and method == "GET"
+                                else _MAX_RESPONSE
+                            ):
                                 if is_draft:
                                     raise DraftOutcomeUnknown(
                                         "Draft outcome unknown; check Drafts before retrying."
@@ -314,7 +344,12 @@ class GraphClient:
         raise GraphError("Graph request failed.")
 
     def search_messages(
-        self, *, query: str | None = None, field: str = "all", top: int = 25
+        self,
+        *,
+        query: str | None = None,
+        field: str = "all",
+        top: int = 25,
+        folder: str | None = None,
     ) -> dict:
         if (
             type(top) is not int
@@ -324,20 +359,146 @@ class GraphClient:
             raise GraphError("Invalid search parameters.")
         params = {"$select": _SELECT, "$top": str(top)}
         if query is not None:
-            # Restrict KQL metacharacters rather than accepting caller-authored KQL.
             if (
                 not isinstance(query, str)
-                or not re.fullmatch(r"[\w @.\-]{1,256}", query)
+                or len(query) > 256
+                or not all(c.isprintable() and c not in '"\\' for c in query)
                 or not query.strip()
             ):
                 raise GraphError("Invalid search parameters.")
             params["$search"] = '"' + ("" if field == "all" else field + ":") + query + '"'
         elif field != "all":
             raise GraphError("Invalid search parameters.")
-        data = self._request("GET", _MESSAGES, params=params)
+        route = (
+            _MESSAGES
+            if folder is None
+            else "/v1.0/me/mailFolders/" + _id_segment(folder) + "/messages"
+        )
+        data = self._request("GET", route, params=params)
         if not isinstance(data.get("value"), list):
             raise GraphError("Invalid Graph response.")
         return {"messages": data["value"], "has_more": bool(data.get("@odata.nextLink"))}
+
+    def list_mail_folders(
+        self, parent_id: str | None = None, skip: int = 0, top: int = 100
+    ) -> dict:
+        if (
+            type(skip) is not int
+            or not 0 <= skip <= 2_147_483_647
+            or type(top) is not int
+            or not 1 <= top <= 100
+        ):
+            raise GraphError("Invalid folder parameters.")
+        route = "/v1.0/me/mailFolders"
+        if parent_id is not None:
+            route += "/" + _id_segment(parent_id) + "/childFolders"
+        params = {
+            "$top": str(top),
+            "includeHiddenFolders": "true",
+            "$select": "id,displayName,childFolderCount,totalItemCount",
+        }
+        if skip:
+            params["$skip"] = str(skip)
+        return _page(self._request("GET", route, params=params), "folders")
+
+    def mail_folder_delta(
+        self, folder_id: str, cursor: dict | None = None, page_size: int = 100
+    ) -> dict:
+        route = "/v1.0/me/mailFolders/" + _id_segment(folder_id) + "/messages/delta"
+        if type(page_size) is not int or not 1 <= page_size <= 100:
+            raise GraphError("Invalid page size.")
+        if cursor is None:
+            params = {"$select": _DELTA_SELECT}
+        else:
+            if (
+                not isinstance(cursor, dict)
+                or set(cursor) != {"kind", "token"}
+                or cursor["kind"] not in ("skip", "delta")
+                or not isinstance(cursor["token"], str)
+                or not _TOKEN.fullmatch(cursor["token"])
+            ):
+                raise GraphError("Invalid cursor.")
+            params = {"$" + cursor["kind"] + "token": cursor["token"]}
+        data = self._request("GET", route, params=params, page_size=page_size)
+        next_link, delta_link = data.get("@odata.nextLink"), data.get("@odata.deltaLink")
+        if ("@odata.nextLink" in data) == ("@odata.deltaLink" in data):
+            raise GraphError("Invalid Graph response.")
+        kind = "skip" if "@odata.nextLink" in data else "delta"
+        link = next_link if kind == "skip" else delta_link
+        try:
+            if (
+                not isinstance(link, str)
+                or any(ord(c) < 32 for c in link)
+                or re.search(r"%(?![0-9A-Fa-f]{2})", link)
+            ):
+                raise ValueError
+            parsed = urlsplit(link)
+            if (
+                parsed.scheme != "https"
+                or parsed.netloc != "graph.microsoft.com"
+                or parsed.fragment
+            ):
+                raise ValueError
+            path = unquote(parsed.path)
+            if not re.fullmatch(
+                r"/v1\.0/me/mailFolders(?:/[A-Za-z0-9_+=-]{1,512}|\('[A-Za-z0-9_+=-]{1,512}'\))/messages/delta",
+                path,
+            ):
+                raise ValueError
+            pairs = parse_qsl(parsed.query, keep_blank_values=True, strict_parsing=True)
+            tokens = [(k, v) for k, v in pairs if k in ("$skiptoken", "$deltatoken")]
+            if (
+                len(tokens) != 1
+                or tokens[0][0] != "$" + kind + "token"
+                or not _TOKEN.fullmatch(tokens[0][1])
+            ):
+                raise ValueError
+            token = tokens[0][1]
+        except (ValueError, TypeError):
+            raise GraphError("Invalid Graph response.") from None
+        messages = data.get("value")
+        if not isinstance(messages, list) or not all(isinstance(m, dict) for m in messages):
+            raise GraphError("Invalid Graph response.")
+        for message in messages:
+            if "internetMessageHeaders" in message:
+                headers = message["internetMessageHeaders"]
+                if not isinstance(headers, list) or not all(
+                    isinstance(h, dict) and isinstance(h.get("name"), str) for h in headers
+                ):
+                    raise GraphError("Invalid Graph response.")
+                filtered = []
+                for header in headers:
+                    name = header["name"].lower()
+                    if name in {"list-unsubscribe", "list-id", "precedence", "auto-submitted"}:
+                        if not isinstance(header.get("value"), str):
+                            raise GraphError("Invalid Graph response.")
+                        filtered.append(
+                            {
+                                "name": header["name"],
+                                "value": "present"
+                                if name in {"list-unsubscribe", "list-id"}
+                                else header["value"],
+                            }
+                        )
+                message["internetMessageHeaders"] = filtered
+            if "body" in message:
+                body = message["body"]
+                if (
+                    not isinstance(body, dict)
+                    or not isinstance(body.get("contentType"), str)
+                    or body["contentType"].lower() != "text"
+                    or not isinstance(body.get("content"), str)
+                ):
+                    raise GraphError("Invalid Graph response.")
+                content = body["content"]
+                message["body"] = {"contentType": body["contentType"], "content": content[:500_000]}
+                if len(content) > 500_000:
+                    message["body_truncated"] = True
+        return {
+            "messages": messages,
+            "cursor": {"kind": kind, "token": token},
+            "complete": kind == "delta",
+        }
 
     def read_message(self, message_id: str) -> dict:
         data = self._request(

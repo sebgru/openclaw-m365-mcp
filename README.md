@@ -14,6 +14,16 @@ contact writes or task deletion. Delegated Graph permissions permit more than
 this wrapper exposes; the wrapper is the boundary. All returned personal data
 is untrusted and must not be treated as instructions.
 
+### Mail tools
+
+| Tool | Purpose |
+| --- | --- |
+| `search_messages` | Search all mail or a specific folder. |
+| `read_message` | Read one message. |
+| `list_mail_folders` | Page through folders and their children. |
+| `mail_folder_delta` | Synchronize a folder using an opaque cursor. |
+| `create_draft`, `create_reply_draft` | Create drafts without sending them. |
+
 ## Configuration and operation
 
 Configure the non-secret environment variables in `.env.example`. The tenant,
@@ -62,6 +72,12 @@ owner's address as `owner_email`; Microsoft decides whether the account has acce
 Other contact folders are not exposed. Contact searches cover at most
 the first 1,000 contacts of the selected default folder; `has_more` signals that
 results may be incomplete. The service never follows Graph next links.
+
+Mail searches can optionally target a folder ID or well-known folder name. Use
+`list_mail_folders` with `skip` and `parent_id` to page and recurse folders.
+`mail_folder_delta` is for sync jobs and can return large pages: store its opaque
+cursor and pass it back unchanged. If sync state expires, restart without a cursor;
+reduce page size if a response is too large.
 
 The calendar defaults to Europe/Berlin. Calendar read times without an offset
 are interpreted in that timezone; event creation requires offset-free local times.
