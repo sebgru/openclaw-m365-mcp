@@ -14,9 +14,21 @@ from pathlib import Path
 
 import msal
 
-SCOPE = "https://graph.microsoft.com/Mail.ReadWrite"
-_ALLOWED = {"mail.readwrite", "user.read", "openid", "profile", "email", "offline_access"}
 _PREFIX = "https://graph.microsoft.com/"
+SCOPES = [
+    _PREFIX + scope
+    for scope in (
+        "Mail.ReadWrite",
+        "Calendars.ReadWrite",
+        "Calendars.Read.Shared",
+        "Contacts.Read",
+        "Contacts.Read.Shared",
+        "Tasks.ReadWrite",
+    )
+]
+_REQUIRED = {scope[len(_PREFIX) :].lower() for scope in SCOPES}
+# Entra adds User.Read to new app registrations; tolerate it, never request it.
+_ALLOWED = _REQUIRED | {"user.read", "openid", "profile", "email", "offline_access"}
 
 # MSAL debug and warning messages can contain response data or identifiers.
 logging.getLogger("msal").disabled = True
@@ -76,9 +88,14 @@ def _scopes(value: object) -> list[str]:
         if s.startswith(_PREFIX):
             s = s[len(_PREFIX) :]
         result.add(s)
-    if "mail.readwrite" not in result or not result <= _ALLOWED:
+    if not result <= _ALLOWED:
         raise TokenRefused("Token refused")
     return sorted(result)
+
+
+def _require_scopes(scopes: list[str]) -> None:
+    if not _REQUIRED <= set(scopes):
+        raise LoginRequired("Sign in again to grant required permissions")
 
 
 def _identity(claims: object, config: AuthConfig) -> None:
@@ -100,7 +117,9 @@ def validate_response(result: object, config: AuthConfig) -> list[str]:
     if not isinstance(result, dict) or not isinstance(result.get("access_token"), str):
         raise LoginRequired("Login required")
     _identity(result.get("id_token_claims"), config)
-    return _scopes(result.get("scope"))
+    scopes = _scopes(result.get("scope"))
+    _require_scopes(scopes)
+    return scopes
 
 
 def _private(path: Path, directory: bool) -> None:
@@ -201,6 +220,7 @@ class TokenProvider:
                 cache, scopes = self._store.load()
                 if scopes is None:
                     raise LoginRequired("Login required")
+                _require_scopes(scopes)
                 app = make_app(self._config, cache)
                 accounts = app.get_accounts()
                 matches = [
@@ -212,7 +232,7 @@ class TokenProvider:
                 ]
                 if len(matches) != 1 or len(accounts) != 1:
                     raise TokenRefused("Token refused")
-                result = app.acquire_token_silent_with_error([SCOPE], account=matches[0])
+                result = app.acquire_token_silent_with_error(SCOPES, account=matches[0])
                 if not result or "access_token" not in result:
                     raise LoginRequired("Login required")
                 if result.get("token_source") == "cache":
@@ -224,7 +244,7 @@ class TokenProvider:
                     ]
                     if len(entries) != 1:
                         raise TokenRefused("Token refused")
-                    _scopes(entries[0].get("target"))
+                    _require_scopes(_scopes(entries[0].get("target")))
                 else:
                     scopes = validate_response(result, self._config)
                     self._store.save(cache, scopes)

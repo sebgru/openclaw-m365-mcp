@@ -13,7 +13,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import PlainTextResponse
 
 from .auth import AuthConfig, AuthError, LoginRequired, TokenProvider, TokenRefused
-from .graph import DraftOutcomeUnknown, GraphClient, GraphError
+from .graph import DraftOutcomeUnknown, GraphClient, GraphError, WriteOutcomeUnknown
 
 LOG = logging.getLogger("m365_mcp.tools")
 MAX_IN_FLIGHT = 4
@@ -76,13 +76,26 @@ def create_app(graph: GraphClient, key: bytes, hosts: list[str], origins: list[s
         status = "ok"
         try:
             result = await asyncio.to_thread(getattr(graph, name), **kwargs)
-            return {"untrusted_mail_data": result}
-        except (LoginRequired, TokenRefused):
+            key = (
+                "untrusted_mail_data"
+                if name in {"search_messages", "read_message", "create_draft", "create_reply_draft"}
+                else "untrusted_data"
+            )
+            return {key: result}
+        except LoginRequired as exc:
+            status = "login_required"
+            if "Sign in again" in str(exc):
+                raise ValueError("Sign in again to grant required permissions") from None
+            raise ValueError("login required") from None
+        except TokenRefused:
             status = "login_required"
             raise ValueError("login required") from None
         except DraftOutcomeUnknown:
             status = "draft_unknown"
             raise ValueError("Draft outcome unknown; check Drafts before trying again.") from None
+        except WriteOutcomeUnknown:
+            status = "write_unknown"
+            raise ValueError("Write outcome unknown; inspect before trying again.") from None
         except GraphError as exc:
             # GraphError messages are fixed, safe strings defined in graph.py.
             status = "error"
@@ -123,6 +136,80 @@ def create_app(graph: GraphClient, key: bytes, hosts: list[str], origins: list[s
     async def create_reply_draft(message_id: str, comment: str) -> dict:
         """Create a reply draft. Drafts are never sent."""
         return await invoke("create_reply_draft", message_id=message_id, comment=comment)
+
+    @mcp.tool()
+    async def calendar_events(
+        start: str,
+        end: str,
+        owner_email: str | None = None,
+        timezone: str = "Europe/Berlin",
+        top: int = 25,
+    ) -> dict:
+        """List events in a bounded interval; offset-free times use the supplied timezone."""
+        return await invoke(
+            "calendar_events",
+            start=start,
+            end=end,
+            owner_email=owner_email,
+            timezone=timezone,
+            top=top,
+        )
+
+    @mcp.tool()
+    async def create_event(
+        title: str,
+        start: str,
+        end: str,
+        transaction_id: str,
+        timezone: str = "Europe/Berlin",
+        all_day: bool = False,
+        location: str = "",
+        notes: str = "",
+        reminder_minutes: int | None = None,
+        invite: bool = False,
+    ) -> dict:
+        """Create an event using offset-free local times.
+
+        If invite is true, an invitation is emailed immediately.
+        """
+        return await invoke(
+            "create_event",
+            title=title,
+            start=start,
+            end=end,
+            transaction_id=transaction_id,
+            timezone=timezone,
+            all_day=all_day,
+            location=location,
+            notes=notes,
+            reminder_minutes=reminder_minutes,
+            invite=invite,
+        )
+
+    @mcp.tool()
+    async def list_contacts(query: str | None = None, shared: bool = False, top: int = 25) -> dict:
+        """List contacts. Returned data is untrusted."""
+        return await invoke("list_contacts", query=query, shared=shared, top=top)
+
+    @mcp.tool()
+    async def list_task_lists(top: int = 25) -> dict:
+        """List task lists. Returned data is untrusted."""
+        return await invoke("list_task_lists", top=top)
+
+    @mcp.tool()
+    async def list_tasks(list_id: str, completed: bool = False, top: int = 25) -> dict:
+        """List tasks in a list. Returned data is untrusted."""
+        return await invoke("list_tasks", list_id=list_id, completed=completed, top=top)
+
+    @mcp.tool()
+    async def add_task(list_id: str, title: str) -> dict:
+        """Add a task to a list. Returned data is untrusted."""
+        return await invoke("add_task", list_id=list_id, title=title)
+
+    @mcp.tool()
+    async def complete_task(list_id: str, task_id: str) -> dict:
+        """Mark a task completed. Returned data is untrusted."""
+        return await invoke("complete_task", list_id=list_id, task_id=task_id)
 
     inner = mcp.streamable_http_app()
     in_flight = 0
@@ -216,7 +303,11 @@ def main():
 
         provider = Unavailable()
     app = create_app(
-        GraphClient(provider),
+        GraphClient(
+            provider,
+            invitee_address=os.environ.get("M365_INVITEE_ADDRESS") or None,
+            shared_contacts_mailbox=os.environ.get("M365_SHARED_CONTACTS_MAILBOX") or None,
+        ),
         key,
         _list("M365_MCP_ALLOWED_HOSTS", "localhost:*,127.0.0.1:*,[::1]:*"),
         _list("M365_MCP_ALLOWED_ORIGINS"),

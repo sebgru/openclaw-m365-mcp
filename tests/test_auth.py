@@ -24,7 +24,7 @@ def config(tmp_path):
 def response(**changes):
     result = {
         "access_token": SECRET,
-        "scope": "https://graph.microsoft.com/Mail.ReadWrite openid User.Read",
+        "scope": " ".join(auth.SCOPES) + " openid",
         "id_token_claims": {"tid": TENANT, "oid": ACCOUNT},
         "token_source": "identity_provider",
     }
@@ -48,7 +48,7 @@ class FakeApp:
                     "AccessToken": {
                         "test": {
                             "secret": SECRET,
-                            "target": "Mail.ReadWrite",
+                            "target": " ".join(auth.SCOPES),
                             "credential_type": "AccessToken",
                             "expires_on": "4102444800",
                         }
@@ -58,12 +58,13 @@ class FakeApp:
         )
 
     def acquire_token_silent_with_error(self, scopes, account):
-        assert scopes == [auth.SCOPE]
+        assert scopes == auth.SCOPES
         if self.result.get("token_source") != "cache":
             self.populate()
         return self.result
 
     def initiate_device_flow(self, scopes):
+        assert scopes == auth.SCOPES
         return self.flow
 
     def acquire_token_by_device_flow(self, flow):
@@ -71,6 +72,7 @@ class FakeApp:
         return self.result
 
     def initiate_auth_code_flow(self, scopes, redirect_uri):
+        assert scopes == auth.SCOPES
         assert redirect_uri == "http://localhost"
         return {"auth_uri": "https://example.invalid", "state": "state"}
 
@@ -102,7 +104,7 @@ def seed(config):
                     "AccessToken": {
                         "test": {
                             "secret": SECRET,
-                            "target": "Mail.ReadWrite",
+                            "target": " ".join(auth.SCOPES),
                             "credential_type": "AccessToken",
                             "expires_on": "4102444800",
                         }
@@ -110,7 +112,7 @@ def seed(config):
                 }
             )
         )
-        store.save(cache, ["mail.readwrite"])
+        store.save(cache, auth.SCOPES)
 
 
 @pytest.mark.parametrize("field", ["tenant_id", "client_id", "account_id"])
@@ -140,7 +142,6 @@ def test_from_env(monkeypatch, config):
     "changes",
     [
         {"scope": None},
-        {"scope": "openid"},
         {"scope": "Mail.ReadWrite Mail.Send"},
         {"scope": "Mail.ReadWrite https://other.example/User.Read"},
         {"id_token_claims": None},
@@ -368,3 +369,58 @@ def test_refresh_and_login_serialize_cache(config, monkeypatch, capsys):
         assert (
             json.loads(cache.serialize())["AccessToken"]["test"]["login_marker"] == "login-complete"
         )
+
+
+def test_expanded_scope_allowlist_is_exact():
+    assert {s.removeprefix("https://graph.microsoft.com/") for s in auth.SCOPES} == {
+        "Mail.ReadWrite",
+        "Calendars.ReadWrite",
+        "Calendars.Read.Shared",
+        "Contacts.Read",
+        "Contacts.Read.Shared",
+        "Tasks.ReadWrite",
+    }
+    with pytest.raises(auth.TokenRefused):
+        auth._scopes(auth.SCOPES + ["Mail.Send"])
+    assert "user.read" in auth._scopes(auth.SCOPES + ["User.Read"])
+
+
+def test_old_mail_only_cache_requires_sign_in_again(config, fake):
+    seed(config)
+    data = json.loads(config.cache_path.read_text())
+    data["scopes"] = ["mail.readwrite", "user.read", "openid"]
+    config.cache_path.write_text(json.dumps(data))
+    with pytest.raises(auth.LoginRequired, match="Sign in again"):
+        auth.TokenProvider(config).get_token()
+
+
+def test_cached_token_missing_scope_requires_sign_in_again(config, fake):
+    seed(config)
+    store = auth.CacheStore(config.cache_path)
+    with store.locked():
+        cache, scopes = store.load()
+        entries = json.loads(cache.serialize())
+        entries["AccessToken"]["test"]["target"] = "Mail.ReadWrite"
+        cache.deserialize(json.dumps(entries))
+        store.save(cache, scopes)
+    fake.result = {"access_token": SECRET, "token_source": "cache"}
+    with pytest.raises(auth.LoginRequired, match="Sign in again"):
+        auth.TokenProvider(config).get_token()
+
+
+def test_response_missing_scope_requires_sign_in_again(config):
+    with pytest.raises(auth.LoginRequired, match="Sign in again"):
+        auth.validate_response(response(scope="Mail.ReadWrite"), config)
+
+
+def test_interactive_login_replaces_old_mail_only_cache(config, fake, monkeypatch):
+    seed(config)
+    data = json.loads(config.cache_path.read_text())
+    data["scopes"] = ["mail.readwrite", "user.read", "openid"]
+    config.cache_path.write_text(json.dumps(data))
+    for stream in ("stdin", "stdout", "stderr"):
+        monkeypatch.setattr(f"sys.{stream}.isatty", lambda: True)
+    login.login(config)
+    with auth.CacheStore(config.cache_path).locked():
+        _, scopes = auth.CacheStore(config.cache_path).load()
+    assert set(auth._REQUIRED) <= set(scopes)
