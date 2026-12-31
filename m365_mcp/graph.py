@@ -654,7 +654,6 @@ class GraphClient:
         if (
             not isinstance(query, str)
             or not re.fullmatch(r"[\w @.\-]{1,256}", query)
-            or any(c in '"\\' for c in unicodedata.normalize("NFKC", query))
             or not query.strip()
         ):
             raise GraphError("Invalid contacts query.")
