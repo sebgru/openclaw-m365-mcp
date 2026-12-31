@@ -75,9 +75,11 @@ results may be incomplete. The service never follows Graph next links.
 
 Mail searches can optionally target a folder ID or well-known folder name. Use
 `list_mail_folders` with `skip` and `parent_id` to page and recurse folders.
-`mail_folder_delta` is for sync jobs and can return large pages: store its opaque
-cursor and pass it back unchanged. If sync state expires, restart without a cursor;
-reduce page size if a response is too large.
+`mail_folder_delta` is for sync jobs and can return large pages: store its
+page and opaque cursor together, then pass the cursor back unchanged. If sync
+state expires, restart without a cursor **and reconcile the folder**: restarting
+alone can leave stale local messages. Reduce page size if a response is too large.
+Only one delta call can run at a time; concurrent delta calls receive HTTP 503.
 
 The calendar defaults to Europe/Berlin. Calendar read times without an offset
 are interpreted in that timezone; event creation requires offset-free local times.

@@ -152,7 +152,7 @@ def test_message_filter_removed_and_truncate():
 def test_bad_body(body):
     graph, _ = make(
         lambda _: httpx.Response(
-            200, json={"value": [{"body": body}], "@odata.deltaLink": link("delta")}
+            200, json={"value": [{"id": "x", "body": body}], "@odata.deltaLink": link("delta")}
         )
     )
     with pytest.raises(GraphError, match="Invalid Graph response"):
@@ -164,7 +164,7 @@ def test_size_and_410():
         lambda req: httpx.Response(
             200,
             json={
-                "value": [{"body": {"contentType": "text", "content": "a" * 2_100_000}}],
+                "value": [{"id": "x", "body": {"contentType": "text", "content": "a" * 2_100_000}}],
                 "@odata.deltaLink": link("delta"),
             },
         )
@@ -278,3 +278,36 @@ def test_search_bad_folder_before_auth():
     with pytest.raises(GraphError):
         graph.search_messages(folder="../inbox")
     assert token.calls == 0
+
+
+@pytest.mark.parametrize("removed", [False, True])
+@pytest.mark.parametrize("bad_id", [None, "", 42, False])
+def test_delta_rejects_bad_ids(removed, bad_id):
+    row = {"@removed": {"reason": "deleted"}} if removed else {}
+    if bad_id is not None:
+        row["id"] = bad_id
+    graph, _ = make(
+        lambda _: httpx.Response(200, json={"value": [row], "@odata.deltaLink": link("delta")})
+    )
+    with pytest.raises(GraphError, match="Invalid Graph response"):
+        graph.mail_folder_delta("abc")
+
+
+@pytest.mark.parametrize("encoded", ["a+b", "a%2Bb"])
+def test_delta_plus_token(encoded):
+    url = link("skip", "placeholder").replace("placeholder", encoded)
+    graph, _ = make(lambda _: httpx.Response(200, json={"value": [], "@odata.nextLink": url}))
+    assert graph.mail_folder_delta("abc")["cursor"]["token"] == "a+b"
+
+
+def test_delta_response_byte_cap():
+    graph, _ = make(lambda _: httpx.Response(200, content=b"x" * 12_000_001))
+    with pytest.raises(GraphError, match="Graph response too large"):
+        graph.mail_folder_delta("abc")
+
+
+@pytest.mark.parametrize("query", ["a\uff02b", "a\uff3cb"])
+def test_search_rejects_nfkc_quote_and_backslash(query):
+    graph, _ = make(lambda _: pytest.fail("network"))
+    with pytest.raises(GraphError, match="Invalid search parameters"):
+        graph.search_messages(query=query)

@@ -10,6 +10,7 @@ import logging
 import math
 import re
 import time
+import unicodedata
 import uuid
 from email.utils import parsedate_to_datetime
 from typing import Protocol
@@ -77,7 +78,7 @@ _ROUTE = re.compile(r"/v1\.0/me/messages/([A-Za-z0-9_+-]|%3D|%2B){1,1536}(?:/cre
 _EMAIL = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\Z")
 _SELECT = "id,subject,from,toRecipients,ccRecipients,receivedDateTime,isRead,bodyPreview"
 _MAX_RESPONSE = 2_000_000
-_DELTA_RESPONSE = 32_000_000
+_DELTA_RESPONSE = 12_000_000
 _TOKEN = re.compile(r"[A-Za-z0-9_.~+=/-]{1,4096}\Z")
 _DELTA_SELECT = (
     "id,subject,from,toRecipients,ccRecipients,bccRecipients,receivedDateTime,"
@@ -363,6 +364,7 @@ class GraphClient:
                 not isinstance(query, str)
                 or len(query) > 256
                 or not all(c.isprintable() and c not in '"\\' for c in query)
+                or any(c in '"\\' for c in unicodedata.normalize("NFKC", query))
                 or not query.strip()
             ):
                 raise GraphError("Invalid search parameters.")
@@ -445,7 +447,9 @@ class GraphClient:
                 path,
             ):
                 raise ValueError
-            pairs = parse_qsl(parsed.query, keep_blank_values=True, strict_parsing=True)
+            pairs = parse_qsl(
+                parsed.query.replace("+", "%2B"), keep_blank_values=True, strict_parsing=True
+            )
             tokens = [(k, v) for k, v in pairs if k in ("$skiptoken", "$deltatoken")]
             if (
                 len(tokens) != 1
@@ -460,6 +464,8 @@ class GraphClient:
         if not isinstance(messages, list) or not all(isinstance(m, dict) for m in messages):
             raise GraphError("Invalid Graph response.")
         for message in messages:
+            if not isinstance(message.get("id"), str) or not message["id"]:
+                raise GraphError("Invalid Graph response.")
             if "internetMessageHeaders" in message:
                 headers = message["internetMessageHeaders"]
                 if not isinstance(headers, list) or not all(
@@ -648,6 +654,7 @@ class GraphClient:
         if (
             not isinstance(query, str)
             or not re.fullmatch(r"[\w @.\-]{1,256}", query)
+            or any(c in '"\\' for c in unicodedata.normalize("NFKC", query))
             or not query.strip()
         ):
             raise GraphError("Invalid contacts query.")
