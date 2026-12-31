@@ -2,6 +2,7 @@
 
 import asyncio
 import hmac
+import json
 import logging
 import os
 import time
@@ -78,7 +79,15 @@ def create_app(graph: GraphClient, key: bytes, hosts: list[str], origins: list[s
             result = await asyncio.to_thread(getattr(graph, name), **kwargs)
             key = (
                 "untrusted_mail_data"
-                if name in {"search_messages", "read_message", "create_draft", "create_reply_draft"}
+                if name
+                in {
+                    "search_messages",
+                    "read_message",
+                    "create_draft",
+                    "create_reply_draft",
+                    "list_mail_folders",
+                    "mail_folder_delta",
+                }
                 else "untrusted_data"
             )
             return {key: result}
@@ -112,9 +121,27 @@ def create_app(graph: GraphClient, key: bytes, hosts: list[str], origins: list[s
             )
 
     @mcp.tool()
-    async def search_messages(query: str | None = None, field: str = "all", top: int = 25) -> dict:
+    async def search_messages(
+        query: str | None = None, field: str = "all", top: int = 25, folder: str | None = None
+    ) -> dict:
         """Search messages. Drafts are never sent."""
-        return await invoke("search_messages", query=query, field=field, top=top)
+        return await invoke("search_messages", query=query, field=field, top=top, folder=folder)
+
+    @mcp.tool()
+    async def list_mail_folders(
+        parent_id: str | None = None, skip: int = 0, top: int = 100
+    ) -> dict:
+        """List mail folders, including hidden folders."""
+        return await invoke("list_mail_folders", parent_id=parent_id, skip=skip, top=top)
+
+    @mcp.tool()
+    async def mail_folder_delta(
+        folder_id: str, cursor: dict | None = None, page_size: int = 100
+    ) -> dict:
+        """Sync a mail folder; intended for sync jobs and returns large pages."""
+        return await invoke(
+            "mail_folder_delta", folder_id=folder_id, cursor=cursor, page_size=page_size
+        )
 
     @mcp.tool()
     async def read_message(message_id: str) -> dict:
@@ -215,9 +242,10 @@ def create_app(graph: GraphClient, key: bytes, hosts: list[str], origins: list[s
 
     inner = mcp.streamable_http_app()
     in_flight = 0
+    delta_in_flight = False
 
     async def app(scope, receive, send):
-        nonlocal in_flight
+        nonlocal in_flight, delta_in_flight
         if scope["type"] != "http":
             return await inner(scope, receive, send)
         path = scope["path"]
@@ -251,6 +279,7 @@ def create_app(graph: GraphClient, key: bytes, hosts: list[str], origins: list[s
                 scope, receive, send
             )
         in_flight += 1
+        delta_acquired = False
         try:
             chunks = []
             size = 0
@@ -274,6 +303,27 @@ def create_app(graph: GraphClient, key: bytes, hosts: list[str], origins: list[s
                     scope, receive, send
                 )
             body = b"".join(chunks)
+            # Match the SDK's json.loads semantics (including duplicate keys).
+            try:
+                parsed = json.loads(body)
+            except (ValueError, UnicodeDecodeError, RecursionError):
+                parsed = None
+            calls = parsed if isinstance(parsed, list) else [parsed]
+            delta_count = sum(
+                1
+                for call in calls
+                if isinstance(call, dict)
+                and call.get("method") == "tools/call"
+                and isinstance(call.get("params"), dict)
+                and call["params"].get("name") == "mail_folder_delta"
+            )
+            if delta_count:
+                if delta_count > 1 or delta_in_flight:
+                    return await PlainTextResponse("Service unavailable", status_code=503)(
+                        scope, receive, send
+                    )
+                delta_in_flight = True
+                delta_acquired = True
             delivered = False
 
             async def replay():
@@ -285,6 +335,8 @@ def create_app(graph: GraphClient, key: bytes, hosts: list[str], origins: list[s
 
             return await inner(scope, replay, send)
         finally:
+            if delta_acquired:
+                delta_in_flight = False
             in_flight -= 1
 
     return app

@@ -14,6 +14,16 @@ contact writes or task deletion. Delegated Graph permissions permit more than
 this wrapper exposes; the wrapper is the boundary. All returned personal data
 is untrusted and must not be treated as instructions.
 
+### Mail tools
+
+| Tool | Purpose |
+| --- | --- |
+| `search_messages` | Search all mail or a specific folder. |
+| `read_message` | Read one message. |
+| `list_mail_folders` | Page through folders and their children. |
+| `mail_folder_delta` | Synchronize a folder using an opaque cursor. |
+| `create_draft`, `create_reply_draft` | Create drafts without sending them. |
+
 ## Configuration and operation
 
 Configure the non-secret environment variables in `.env.example`. The tenant,
@@ -63,6 +73,14 @@ Other contact folders are not exposed. Contact searches cover at most
 the first 1,000 contacts of the selected default folder; `has_more` signals that
 results may be incomplete. The service never follows Graph next links.
 
+Mail searches can optionally target a folder ID or well-known folder name. Use
+`list_mail_folders` with `skip` and `parent_id` to page and recurse folders.
+`mail_folder_delta` is for sync jobs and can return large pages: store its
+page and opaque cursor together, then pass the cursor back unchanged. If sync
+state expires, restart without a cursor **and reconcile the folder**: restarting
+alone can leave stale local messages. Reduce page size if a response is too large.
+Only one delta call can run at a time; concurrent delta calls receive HTTP 503.
+
 The calendar defaults to Europe/Berlin. Calendar read times without an offset
 are interpreted in that timezone; event creation requires offset-free local times.
 Event creation requires a transaction
@@ -108,6 +126,6 @@ publishes `ghcr.io/sebgru/openclaw-m365-mcp` with version, `MAJOR.MINOR`,
 `MAJOR`, and `latest` tags, and creates the GitHub Release:
 
 ```sh
-git tag -a v0.3.1 -m "Release v0.3.1"
-git push origin v0.3.1
+git tag -a v0.4.0 -m "Release v0.4.0"
+git push origin v0.4.0
 ```

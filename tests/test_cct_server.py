@@ -82,7 +82,7 @@ def test_description_and_no_caller_invitee():
         event = tools["create_event"]
         assert "invitation is emailed immediately" in event["description"]
         assert "invitee_address" not in event["inputSchema"]["properties"]
-        assert len(tools) == 11
+        assert len(tools) == 13
 
 
 def test_login_error_does_not_leak():

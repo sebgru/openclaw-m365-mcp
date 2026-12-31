@@ -53,6 +53,8 @@ def test_tools_and_untrusted():
             "create_event",
             "create_reply_draft",
             "list_contacts",
+            "list_mail_folders",
+            "mail_folder_delta",
             "list_task_lists",
             "list_tasks",
             "read_message",
@@ -205,7 +207,7 @@ def test_real_http_round_trip():
         with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as c:
             assert c.get("/healthz").content == b"OK\n"
             assert c.post("/mcp").status_code == 401
-            assert len(rpc(c, "tools/list").json()["result"]["tools"]) == 11
+            assert len(rpc(c, "tools/list").json()["result"]["tools"]) == 13
             result = call(c, "search_messages", {})
             assert json.loads(result["content"][0]["text"])["untrusted_mail_data"]["messages"] == []
     finally:
