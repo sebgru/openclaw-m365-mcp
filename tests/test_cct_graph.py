@@ -22,7 +22,6 @@ def test_operations_and_pinned_addresses():
         Token(),
         transport=httpx.MockTransport(handler),
         invitee_address="invite@example.com",
-        shared_contacts_mailbox="shared@example.com",
     )
     assert (
         c.calendar_events(
@@ -41,7 +40,7 @@ def test_operations_and_pinned_addresses():
         json.loads(seen[-1].content)["attendees"][0]["emailAddress"]["address"]
         == "invite@example.com"
     )
-    c.list_contacts(shared=True)
+    c.list_contacts(owner_email="shared@example.com")
     assert seen[-1].url.raw_path.startswith(b"/v1.0/users/shared%40example.com/contacts")
     c.list_task_lists()
     c.list_tasks("A+B=")
@@ -56,8 +55,12 @@ def test_operations_and_pinned_addresses():
     [
         ("PATCH", "/v1.0/me/todo/lists/a/tasks/b", {"status": "completed", "title": "x"}),
         ("DELETE", "/v1.0/me/todo/lists/a/tasks/b", None),
-        ("GET", "/v1.0/users/evil%40example.com/contacts", None),
         ("GET", "/v1.0/users/a%2Fb/calendarView", None),
+        ("GET", "/v1.0/users/a%2Fb/contacts", None),
+        ("GET", "/v1.0/users/a%40example.com/messages", None),
+        ("POST", "/v1.0/users/a%40example.com/contacts", {}),
+        ("PATCH", "/v1.0/users/a%40example.com/contacts", {}),
+        ("DELETE", "/v1.0/users/a%40example.com/contacts", None),
         ("POST", "/v1.0/me/events/a/send", None),
     ],
 )
@@ -65,7 +68,6 @@ def test_disallowed(method, route, payload):
     c = GraphClient(
         Token(),
         transport=httpx.MockTransport(lambda _: pytest.fail("connected")),
-        shared_contacts_mailbox="shared@example.com",
     )
     with pytest.raises(GraphError):
         c._request(method, route, payload=payload)
@@ -78,7 +80,7 @@ def test_disallowed(method, route, payload):
         lambda c: c.calendar_events("2026-01-01", "2028-01-01"),
         lambda c: c.calendar_events("2026-01-01", "2026-01-02", owner_email="bad/path"),
         lambda c: c.calendar_events("2026-01-01", "2026-01-02", timezone='bad"'),
-        lambda c: c.list_contacts(shared=True),
+        lambda c: c.list_contacts(owner_email="bad/path"),
         lambda c: c.list_contacts(query='" OR x'),
         lambda c: c.list_tasks("../bad"),
         lambda c: c.list_task_lists(top=True),

@@ -27,8 +27,19 @@ SCOPES = [
     )
 ]
 _REQUIRED = {scope[len(_PREFIX) :].lower() for scope in SCOPES}
-# Entra adds User.Read to new app registrations; tolerate it, never request it.
-_ALLOWED = _REQUIRED | {"user.read", "openid", "profile", "email", "offline_access"}
+# Entra returns every permission consented for the app, not only the requested ones.
+# Tolerate these read-only extras so an existing app can be reused; never request them.
+_TOLERATED = {
+    "user.read",
+    "calendars.read",
+    "mail.read",
+    "mail.read.shared",
+    "mailboxfolder.read",
+    "mailboxitem.read",
+    "mailboxsettings.read",
+    "tasks.read.shared",
+}
+_ALLOWED = _REQUIRED | _TOLERATED | {"openid", "profile", "email", "offline_access"}
 
 # MSAL debug and warning messages can contain response data or identifiers.
 logging.getLogger("msal").disabled = True
