@@ -1,4 +1,4 @@
-"""Draft-only MCP service. Mailbox data must be treated as untrusted."""
+"""Microsoft 365 MCP service. Mailbox data must be treated as untrusted."""
 
 import asyncio
 import hmac
