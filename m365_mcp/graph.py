@@ -141,15 +141,12 @@ class GraphClient:
         *,
         transport: httpx.BaseTransport | None = None,
         invitee_address: str | None = None,
-        shared_contacts_mailbox: str | None = None,
     ):
         self._token_provider = token_provider
         self._transport = transport
-        for address in (invitee_address, shared_contacts_mailbox):
-            if address is not None:
-                _recipients([address])
+        if invitee_address is not None:
+            _recipients([invitee_address])
         self._invitee_address = invitee_address
-        self._shared_contacts_mailbox = shared_contacts_mailbox
 
     @_private_logs
     def _request(
@@ -171,26 +168,20 @@ class GraphClient:
         )
         segment = r"(?:[A-Za-z0-9_-]|%2B|%3D){1,1536}"
         address = r"(?:[A-Za-z0-9.!_-]|%[0-9A-F]{2}){1,762}"
-        shared = (
-            "/v1.0/users/" + quote(self._shared_contacts_mailbox, safe="") + "/contacts"
-            if self._shared_contacts_mailbox
-            else None
-        )
         task_route = r"/v1\.0/me/todo/lists/" + segment + r"/tasks"
-        shared_calendar = False
-        match = re.fullmatch(r"/v1\.0/users/" + address + r"/calendarView", route)
+        shared_read = False
+        match = re.fullmatch(r"/v1\.0/users/(" + address + r")/(?:calendarView|contacts)", route)
         if match:
-            encoded = route[len("/v1.0/users/") : -len("/calendarView")]
+            encoded = match[1]
             decoded = unquote(encoded)
             try:
                 _recipients([decoded])
-                shared_calendar = quote(decoded, safe="") == encoded
+                shared_read = quote(decoded, safe="") == encoded
             except GraphError:
                 pass
         valid |= method == "GET" and (
             route in {"/v1.0/me/calendarView", "/v1.0/me/contacts", "/v1.0/me/todo/lists"}
-            or route == shared
-            or shared_calendar
+            or shared_read
             or bool(re.fullmatch(task_route, route))
         )
         valid |= method == "POST" and (
@@ -479,14 +470,11 @@ class GraphClient:
             ]
         return self._request("POST", "/v1.0/me/events", payload=payload)
 
-    def list_contacts(self, query=None, shared=False, top=25):
-        if type(shared) is not bool:
-            raise GraphError("Invalid contacts parameters.")
+    def list_contacts(self, query=None, owner_email=None, top=25):
         route = "/v1.0/me/contacts"
-        if shared:
-            if not self._shared_contacts_mailbox:
-                raise GraphError("Shared contacts not configured.")
-            route = "/v1.0/users/" + quote(self._shared_contacts_mailbox, safe="") + "/contacts"
+        if owner_email is not None:
+            _recipients([owner_email])
+            route = "/v1.0/users/" + quote(owner_email, safe="") + "/contacts"
         limit = int(_top(top))
         params = {
             "$select": "id,displayName,emailAddresses,homePhones,mobilePhone,businessPhones",

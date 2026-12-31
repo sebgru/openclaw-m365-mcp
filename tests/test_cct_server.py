@@ -58,7 +58,7 @@ def rpc(client, method, params=None):
                 "invite": False,
             },
         ),
-        ("list_contacts", {}, {"query": None, "shared": False, "top": 25}),
+        ("list_contacts", {}, {"query": None, "owner_email": None, "top": 25}),
         ("list_task_lists", {}, {"top": 25}),
         ("list_tasks", {"list_id": "l"}, {"list_id": "l", "completed": False, "top": 25}),
         ("add_task", {"list_id": "l", "title": "t"}, {"list_id": "l", "title": "t"}),
@@ -97,11 +97,9 @@ def test_login_error_does_not_leak():
 
 @pytest.mark.parametrize("configured", [False, True])
 def test_main_optional_configuration(monkeypatch, configured):
-    for key in ("M365_INVITEE_ADDRESS", "M365_SHARED_CONTACTS_MAILBOX"):
-        monkeypatch.delenv(key, raising=False)
+    monkeypatch.delenv("M365_INVITEE_ADDRESS", raising=False)
     if configured:
         monkeypatch.setenv("M365_INVITEE_ADDRESS", "invite@example.com")
-        monkeypatch.setenv("M365_SHARED_CONTACTS_MAILBOX", "shared@example.com")
     with (
         patch.object(server, "_key", return_value=KEY),
         patch.object(server.AuthConfig, "from_env"),
@@ -113,11 +111,10 @@ def test_main_optional_configuration(monkeypatch, configured):
         server.main()
     assert graph.call_args.kwargs == {
         "invitee_address": "invite@example.com" if configured else None,
-        "shared_contacts_mailbox": "shared@example.com" if configured else None,
     }
 
 
-def test_invalid_ids_and_unset_shared_config_fail_before_network():
+def test_invalid_ids_and_unset_invitee_fail_before_network():
     import httpx
 
     from m365_mcp.graph import GraphClient
@@ -128,7 +125,7 @@ def test_invalid_ids_and_unset_shared_config_fail_before_network():
         for name, args in [
             ("list_tasks", {"list_id": "../messages"}),
             ("complete_task", {"list_id": "safe", "task_id": "../sendMail"}),
-            ("list_contacts", {"shared": True}),
+            ("list_contacts", {"owner_email": "../me"}),
             (
                 "create_event",
                 {

@@ -57,8 +57,8 @@ See Microsoft's [permissions reference](https://learn.microsoft.com/en-us/graph/
 `M365_INVITEE_ADDRESS` is an optional pinned recipient; callers can only opt in
 to inviting this address, not specify another. **Invitations are emailed
 immediately** when an event is created with the invite option. Leave it empty to
-disable invitations. `M365_SHARED_CONTACTS_MAILBOX` optionally pins one shared
-mailbox for reading its default contacts; callers cannot select a different mailbox.
+disable invitations. Shared calendars and shared contacts are read by passing the
+owner's address as `owner_email`; Microsoft decides whether the account has access.
 Other contact folders are not exposed. Contact searches cover at most
 the first 1,000 contacts of the selected default folder; `has_more` signals that
 results may be incomplete. The service never follows Graph next links.
