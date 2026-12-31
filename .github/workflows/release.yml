@@ -83,7 +83,7 @@ jobs:
             type=semver,pattern={{major}}
           labels: |
             org.opencontainers.image.title=openclaw-m365-mcp
-            org.opencontainers.image.description=Draft-only Microsoft 365 mail MCP service
+            org.opencontainers.image.description=Microsoft 365 MCP service for mail, calendar, contacts and tasks
 
       - name: Build release image
         uses: docker/build-push-action@v7
