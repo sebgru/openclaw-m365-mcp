@@ -424,3 +424,41 @@ def test_interactive_login_replaces_old_mail_only_cache(config, fake, monkeypatc
     with auth.CacheStore(config.cache_path).locked():
         _, scopes = auth.CacheStore(config.cache_path).load()
     assert set(auth._REQUIRED) <= set(scopes)
+
+
+READ_ONLY_EXTRAS = [
+    "User.Read",
+    "Calendars.Read",
+    "Mail.Read",
+    "Mail.Read.Shared",
+    "MailboxFolder.Read",
+    "MailboxItem.Read",
+    "MailboxSettings.Read",
+    "Tasks.Read.Shared",
+]
+
+
+def test_reused_app_with_read_only_extras_is_accepted(config):
+    scope = " ".join(auth.SCOPES + READ_ONLY_EXTRAS + ["openid", "profile", "email"])
+    scopes = auth.validate_response(response(scope=scope), config)
+    assert "mailboxsettings.read" in scopes
+    assert not {f"https://graph.microsoft.com/{s}" for s in READ_ONLY_EXTRAS} & set(auth.SCOPES)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "Mail.Send",
+        "Mail.Send.Shared",
+        "Mail.ReadWrite.Shared",
+        "Calendars.ReadWrite.Shared",
+        "Contacts.ReadWrite",
+        "MailboxSettings.ReadWrite",
+        "Tasks.ReadWrite.Shared",
+        "Files.Read",
+    ],
+)
+def test_reused_app_with_other_extras_is_refused(config, extra):
+    scope = " ".join(auth.SCOPES + READ_ONLY_EXTRAS + [extra])
+    with pytest.raises(auth.TokenRefused):
+        auth.validate_response(response(scope=scope), config)

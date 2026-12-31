@@ -40,10 +40,13 @@ The unauthenticated `GET /healthz` returns only `OK` plus a newline.
 
 ### Microsoft Entra delegated permissions
 
-Configure exactly these Microsoft Graph delegated permissions and grant consent:
+The service needs these Microsoft Graph delegated permissions, with consent granted:
 `Mail.ReadWrite`, `Calendars.ReadWrite`, `Calendars.Read.Shared`, `Contacts.Read`,
 `Contacts.Read.Shared`, and `Tasks.ReadWrite`. Do not grant `Mail.Send` for this
-service. Entra's default `User.Read` is tolerated but not needed. A cache created with older mail-only scopes requires signing in again.
+service. An existing app can be reused: the read-only permissions
+`User.Read`, `Calendars.Read`, `Mail.Read`, `Mail.Read.Shared`, `MailboxFolder.Read`,
+`MailboxItem.Read`, `MailboxSettings.Read` and `Tasks.Read.Shared` are tolerated but
+never requested. A login with any other Graph permission is refused. A cache created with older mail-only scopes requires signing in again.
 Shared access also requires the mailbox or calendar owner to grant access.
 See Microsoft's [permissions reference](https://learn.microsoft.com/en-us/graph/permissions-reference),
 [calendar creation](https://learn.microsoft.com/en-us/graph/api/calendar-post-events?view=graph-rest-1.0),
@@ -105,6 +108,6 @@ publishes `ghcr.io/sebgru/openclaw-m365-mcp` with version, `MAJOR.MINOR`,
 `MAJOR`, and `latest` tags, and creates the GitHub Release:
 
 ```sh
-git tag -a v0.3.0 -m "Release v0.3.0"
-git push origin v0.3.0
+git tag -a v0.3.1 -m "Release v0.3.1"
+git push origin v0.3.1
 ```
